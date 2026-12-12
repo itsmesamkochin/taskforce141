@@ -1,6 +1,8 @@
 package com.taskforse141.app
 
 import android.content.Context
+import android.net.Uri
+import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -11,6 +13,63 @@ import java.util.Locale
 class StorageManager(private val context: Context) {
     private val prefs = context.getSharedPreferences("task_forse_141_prefs", Context.MODE_PRIVATE)
     private val logsFile = File(context.filesDir, "trip_logs.json")
+    private val attendanceFile = File(context.filesDir, "attendance_records.json")
+
+    private var lastOcrUri: Uri? = null
+
+    // ---------------- OCR CAMERA URI ----------------
+
+    fun createTempOcrUri(context: Context = this.context): Uri? {
+        return try {
+            val ocrDir = File(context.cacheDir, "ocr_temp").apply {
+                if (!exists()) mkdirs()
+            }
+            val photoFile = File(ocrDir, "plate_scan_${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                photoFile
+            )
+            lastOcrUri = uri
+            uri
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun getLastOcrUri(): Uri? = lastOcrUri
+
+    // ---------------- ATTENDANCE STORAGE ----------------
+
+    fun loadAttendance(): Map<String, String> {
+        if (!attendanceFile.exists()) return emptyMap()
+        return try {
+            val raw = attendanceFile.readText(Charsets.UTF_8)
+            val obj = JSONObject(raw)
+            val result = mutableMapOf<String, String>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val dateKey = keys.next()
+                val status = obj.optString(dateKey, "").trim()
+                if (dateKey.isNotBlank() && status.isNotBlank()) {
+                    result[dateKey] = status
+                }
+            }
+            result
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    fun saveAttendance(records: Map<String, String>) {
+        val obj = JSONObject()
+        records.toSortedMap().forEach { (dateKey, status) ->
+            obj.put(dateKey, status)
+        }
+        attendanceFile.writeText(obj.toString(2), Charsets.UTF_8)
+    }
+
+    // ---------------- TRIP LOGS ----------------
 
     fun loadLogs(): List<TripLog> {
         if (!logsFile.exists()) return emptyList()
@@ -27,6 +86,8 @@ class StorageManager(private val context: Context) {
         val json = serializeLogsArray(sorted).toString()
         logsFile.writeText(json, Charsets.UTF_8)
     }
+
+    // ---------------- PROFILE & PREFERENCES ----------------
 
     fun loadProfile(): EscortProfile {
         val name = prefs.getString("profile_name", "Security Escort").orEmpty().ifBlank { "Security Escort" }
@@ -52,14 +113,22 @@ class StorageManager(private val context: Context) {
     fun saveSpacing(mode: SpacingMode) {
         prefs.edit().putString("spacing_mode", mode.key).apply()
     }
-fun loadCustomFontPath(): String? {
-    return prefs.getString("custom_font_path", null)
-}
 
-fun saveCustomFontPath(path: String) {
-    prefs.edit().putString("custom_font_path", path).apply()
-}
-    fun exportBackupJson(profile: EscortProfile, logs: List<TripLog>): String {
+    fun loadCustomFontPath(): String? {
+        return prefs.getString("custom_font_path", null)
+    }
+
+    fun saveCustomFontPath(path: String) {
+        prefs.edit().putString("custom_font_path", path).apply()
+    }
+
+    // ---------------- BACKUP EXPORT / IMPORT ----------------
+
+    fun exportBackupJson(
+        profile: EscortProfile,
+        logs: List<TripLog>,
+        attendance: Map<String, String> = loadAttendance()
+    ): String {
         val root = JSONObject()
         root.put("app", "TASK FORSE 141")
         root.put("exportedAt", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(Date()))
@@ -71,6 +140,9 @@ fun saveCustomFontPath(path: String) {
             }
         )
         root.put("logs", serializeLogsArray(logs))
+        val attObj = JSONObject()
+        attendance.toSortedMap().forEach { (k, v) -> attObj.put(k, v) }
+        root.put("attendance", attObj)
         return root.toString(2)
     }
 
@@ -142,30 +214,4 @@ fun saveCustomFontPath(path: String) {
                     val p = paxArr.optJSONObject(j) ?: continue
                     passengers.add(
                         Passenger(
-                            name = p.optString("name", if (j == 0) "Primary Passenger" else "Additional Passenger").trim(),
-                            id = p.optString("id", "").trim(),
-                            dest = p.optString("dest", "").trim(),
-                            type = if (p.optString("type", "Pick") == "Drop") "Drop" else "Pick"
-                        )
-                    )
-                }
-            } else {
-                passengers.add(Passenger(name = "Primary Passenger", type = "Pick"))
-            }
-            result.add(
-                TripLog(
-                    id = id,
-                    escortName = obj.optString("escortName", "Security Escort").trim(),
-                    passengers = passengers,
-                    vehNum = obj.optString("vehNum", "").trim(),
-                    driverName = obj.optString("driverName", "").trim(),
-                    timeOut = obj.optString("timeOut", "").trim(),
-                    timeIn = obj.optString("timeIn", "").trim(),
-                    date = obj.optString("date", dateFmt.format(Date(ts))),
-                    timestamp = ts
-                )
-            )
-        }
-        return result.sortedByDescending { it.timestamp }
-    }
-}
+                            name = p.optString("name", if (
