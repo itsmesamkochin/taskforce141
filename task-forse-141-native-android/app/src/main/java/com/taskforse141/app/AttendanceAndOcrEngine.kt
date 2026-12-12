@@ -1,276 +1,415 @@
 package com.taskforse141.app
 
+
+
 import android.content.Context
+
 import android.net.Uri
-import androidx.core.content.FileProvider
-import org.json.JSONArray
-import org.json.JSONObject
-import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
-class StorageManager(private val context: Context) {
-    private val prefs = context.getSharedPreferences("task_forse_141_prefs", Context.MODE_PRIVATE)
-    private val logsFile = File(context.filesDir, "trip_logs.json")
-    private val attendanceFile = File(context.filesDir, "attendance_records.json")
+import com.google.mlkit.vision.common.InputImage
 
-    private var lastOcrUri: Uri? = null
+import com.google.mlkit.vision.text.TextRecognition
 
-    // ---------------- OCR CAMERA URI ----------------
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 
-    fun createTempOcrUri(context: Context = this.context): Uri? {
-        return try {
-            val ocrDir = File(context.cacheDir, "ocr_temp").apply {
-                if (!exists()) mkdirs()
-            }
-            val photoFile = File(ocrDir, "plate_scan_${System.currentTimeMillis()}.jpg")
-            val uri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                photoFile
-            )
-            lastOcrUri = uri
-            uri
-        } catch (_: Exception) {
-            null
-        }
-    }
+import java.time.Instant
 
-    fun getLastOcrUri(): Uri? = lastOcrUri
+import java.time.LocalDate
 
-    // ---------------- ATTENDANCE STORAGE ----------------
+import java.time.LocalDateTime
 
-    fun loadAttendance(): Map<String, AttendanceRecord> {
-        if (!attendanceFile.exists()) return emptyMap()
-        return try {
-            val raw = attendanceFile.readText(Charsets.UTF_8)
-            val obj = JSONObject(raw)
-            val result = mutableMapOf<String, AttendanceRecord>()
-            val keys = obj.keys()
-            while (keys.hasNext()) {
-                val dateKey = keys.next()
-                val recObj = obj.optJSONObject(dateKey) ?: continue
-                val statusStr = recObj.optString("status", AttendanceStatus.PRESENT.name)
-                val status = try {
-                    AttendanceStatus.valueOf(statusStr)
-                } catch (_: Exception) {
-                    AttendanceStatus.PRESENT
-                }
-                val checkIn = recObj.optString("checkInTime", "").ifBlank { null }
-                val checkOut = recObj.optString("checkOutTime", "").ifBlank { null }
-                val autoMarked = recObj.optBoolean("autoMarked", true)
+import java.time.YearMonth
 
-                result[dateKey] = AttendanceRecord(
-                    dutyDate = recObj.optString("dutyDate", dateKey),
-                    status = status,
-                    checkInTime = checkIn,
-                    checkOutTime = checkOut,
-                    autoMarked = autoMarked
-                )
-            }
-            result
-        } catch (_: Exception) {
-            emptyMap()
-        }
-    }
+import java.time.ZoneId
 
-    fun saveAttendance(records: Map<String, AttendanceRecord>) {
-        val root = JSONObject()
-        records.toSortedMap().forEach { (dateKey, record) ->
-            val recObj = JSONObject().apply {
-                put("dutyDate", record.dutyDate)
-                put("status", record.status.name)
-                if (record.checkInTime != null) put("checkInTime", record.checkInTime)
-                if (record.checkOutTime != null) put("checkOutTime", record.checkOutTime)
-                put("autoMarked", record.autoMarked)
-            }
-            root.put(dateKey, recObj)
-        }
-        attendanceFile.writeText(root.toString(2), Charsets.UTF_8)
-    }
+import java.time.format.DateTimeFormatter
 
-    // ---------------- TRIP LOGS ----------------
 
-    fun loadLogs(): List<TripLog> {
-        if (!logsFile.exists()) return emptyList()
-        return try {
-            val raw = logsFile.readText(Charsets.UTF_8)
-            parseLogsJson(raw)
-        } catch (_: Exception) {
-            emptyList()
-        }
-    }
 
-    fun saveLogs(logs: List<TripLog>) {
-        val sorted = logs.sortedByDescending { it.timestamp }
-        val json = serializeLogsArray(sorted).toString()
-        logsFile.writeText(json, Charsets.UTF_8)
-    }
+enum class AttendanceStatus {
 
-    // ---------------- PROFILE & PREFERENCES ----------------
+PRESENT, LEAVE, OFF
 
-    fun loadProfile(): EscortProfile {
-        val name = prefs.getString("profile_name", "Security Escort").orEmpty().ifBlank { "Security Escort" }
-        val id = prefs.getString("profile_id", "").orEmpty()
-        return EscortProfile(name = name, id = id)
-    }
+}
 
-    fun saveProfile(profile: EscortProfile) {
-        prefs.edit()
-            .putString("profile_name", profile.name.trim().ifBlank { "Security Escort" })
-            .putString("profile_id", profile.id.trim())
-            .apply()
-    }
 
-    fun loadTheme(): AppThemeMode = AppThemeMode.fromKey(prefs.getString("theme_mode", "amoled"))
 
-    fun saveTheme(mode: AppThemeMode) {
-        prefs.edit().putString("theme_mode", mode.key).apply()
-    }
+data class AttendanceRecord(
 
-    fun loadSpacing(): SpacingMode = SpacingMode.fromKey(prefs.getString("spacing_mode", "normal"))
+val dutyDate: String,
 
-    fun saveSpacing(mode: SpacingMode) {
-        prefs.edit().putString("spacing_mode", mode.key).apply()
-    }
+val status: AttendanceStatus,
 
-    fun loadCustomFontPath(): String? {
-        return prefs.getString("custom_font_path", null)
-    }
+val checkInTime: String? = null,
 
-    fun saveCustomFontPath(path: String) {
-        prefs.edit().putString("custom_font_path", path).apply()
-    }
+val checkOutTime: String? = null,
 
-    // ---------------- BACKUP EXPORT / IMPORT ----------------
+val autoMarked: Boolean = true
 
-    fun exportBackupJson(
-        profile: EscortProfile,
-        logs: List<TripLog>,
-        attendance: Map<String, AttendanceRecord> = loadAttendance()
-    ): String {
-        val root = JSONObject()
-        root.put("app", "TASK FORSE 141")
-        root.put("exportedAt", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(Date()))
-        root.put(
-            "profile",
-            JSONObject().apply {
-                put("name", profile.name)
-                put("id", profile.id)
-            }
-        )
-        root.put("logs", serializeLogsArray(logs))
+)
 
-        val attObj = JSONObject()
-        attendance.toSortedMap().forEach { (k, rec) ->
-            attObj.put(
-                k,
-                JSONObject().apply {
-                    put("dutyDate", rec.dutyDate)
-                    put("status", rec.status.name)
-                    if (rec.checkInTime != null) put("checkInTime", rec.checkInTime)
-                    if (rec.checkOutTime != null) put("checkOutTime", rec.checkOutTime)
-                    put("autoMarked", rec.autoMarked)
-                }
-            )
-        }
-        root.put("attendance", attObj)
-        return root.toString(2)
-    }
 
-    fun importBackupJson(rawJson: String): Pair<List<TripLog>, EscortProfile?> {
-        val trimmed = rawJson.trim()
-        return if (trimmed.startsWith("[")) {
-            parseLogsJson(trimmed) to null
-        } else {
-            val obj = JSONObject(trimmed)
-            val logsArray = obj.optJSONArray("logs") ?: throw IllegalArgumentException("Missing logs array")
-            val parsedLogs = parseLogsFromArray(logsArray)
-            val profObj = obj.optJSONObject("profile")
-            val parsedProfile = profObj?.let {
-                EscortProfile(
-                    name = it.optString("name", "Security Escort").trim().ifBlank { "Security Escort" },
-                    id = it.optString("id", "").trim()
-                )
-            }
-            parsedLogs to parsedProfile
-        }
-    }
 
-    private fun serializeLogsArray(logs: List<TripLog>): JSONArray {
-        val arr = JSONArray()
-        logs.forEach { log ->
-            val obj = JSONObject().apply {
-                put("id", log.id)
-                put("escortName", log.escortName)
-                put("vehNum", log.vehNum)
-                put("driverName", log.driverName)
-                put("timeOut", log.timeOut)
-                put("timeIn", log.timeIn)
-                put("date", log.date)
-                put("timestamp", log.timestamp)
-                val paxArr = JSONArray()
-                log.passengers.forEach { p ->
-                    paxArr.put(
-                        JSONObject().apply {
-                            put("name", p.name)
-                            put("id", p.id)
-                            put("dest", p.dest)
-                            put("type", p.type)
-                        }
-                    )
-                }
-                put("passengers", paxArr)
-            }
-            arr.put(obj)
-        }
-        return arr
-    }
+data class MonthlyAttendanceSummary(
 
-    private fun parseLogsJson(raw: String): List<TripLog> {
-        val arr = JSONArray(raw)
-        return parseLogsFromArray(arr)
-    }
+val dutyDays: Int,
 
-    private fun parseLogsFromArray(arr: JSONArray): List<TripLog> {
-        val result = mutableListOf<TripLog>()
-        val dateFmt = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            val ts = obj.optLong("timestamp", System.currentTimeMillis() - i)
-            val id = obj.optLong("id", ts + i)
-            val paxArr = obj.optJSONArray("passengers")
-            val passengers = mutableListOf<Passenger>()
-            if (paxArr != null && paxArr.length() > 0) {
-                for (j in 0 until paxArr.length()) {
-                    val p = paxArr.optJSONObject(j) ?: continue
-                    passengers.add(
-                        Passenger(
-                            name = p.optString("name", if (j == 0) "Primary Passenger" else "Additional Passenger").trim(),
-                            id = p.optString("id", "").trim(),
-                            dest = p.optString("dest", "").trim(),
-                            type = if (p.optString("type", "Pick") == "Drop") "Drop" else "Pick"
-                        )
-                    )
-                }
-            } else {
-                passengers.add(Passenger(name = "Primary Passenger", type = "Pick"))
-            }
-            result.add(
-                TripLog(
-                    id = id,
-                    escortName = obj.optString("escortName", "Security Escort").trim(),
-                    passengers = passengers,
-                    vehNum = obj.optString("vehNum", "").trim(),
-                    driverName = obj.optString("driverName", "").trim(),
-                    timeOut = obj.optString("timeOut", "").trim(),
-                    timeIn = obj.optString("timeIn", "").trim(),
-                    date = obj.optString("date", dateFmt.format(Date(ts))),
-                    timestamp = ts
-                )
-            )
-        }
-        return result.sortedByDescending { it.timestamp }
-    }
+val leaveDays: Int,
+
+val offDays: Int
+
+)
+
+
+
+data class VehicleDriverEntry(
+
+val vehicleNumber: String,
+
+val driverName: String
+
+)
+
+
+
+object PlateOcrHelper {
+
+
+
+private val standardPlateRegex = Regex("([A-Z]{2})([0-9]{1,2})([A-Z]{1,3})([0-9]{4})")
+
+private val bhPlateRegex = Regex("([0-9]{2})(BH)([0-9]{4})([A-Z]{1,2})")
+
+
+
+fun normalizeKey(plate: String): String =
+
+plate.uppercase().replace(Regex("[^A-Z0-9]"), "")
+
+
+
+fun extractPlateNumber(rawText: String): String {
+
+val cleaned = normalizeKey(rawText)
+
+
+
+standardPlateRegex.find(cleaned)?.let { match ->
+
+val (state, rto, series, number) = match.destructured
+
+return "$state $rto $series $number"
+
+}
+
+
+
+bhPlateRegex.find(cleaned)?.let { match ->
+
+val (year, bh, number, series) = match.destructured
+
+return "$year $bh $number $series"
+
+}
+
+
+
+return rawText.uppercase()
+
+.replace(Regex("[^A-Z0-9 ]"), "")
+
+.trim()
+
+.take(13)
+
+}
+
+
+
+fun findDriverForVehicle(
+
+scannedPlate: String,
+
+logs: List<TripLog>
+
+): String? {
+
+val targetKey = normalizeKey(scannedPlate)
+
+if (targetKey.isBlank()) return null
+
+return logs.firstOrNull { log ->
+
+log.driverName.isNotBlank() && normalizeKey(log.vehNum) == targetKey
+
+}?.driverName
+
+}
+
+
+
+fun scanPlateFromUri(
+
+context: Context,
+
+imageUri: Uri,
+
+onResult: (String) -> Unit,
+
+onError: (Exception) -> Unit
+
+) {
+
+try {
+
+val image = InputImage.fromFilePath(context, imageUri)
+
+val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+
+recognizer.process(image)
+
+.addOnSuccessListener { visionText ->
+
+onResult(extractPlateNumber(visionText.text))
+
+}
+
+.addOnFailureListener { exception ->
+
+onError(exception)
+
+}
+
+} catch (e: Exception) {
+
+onError(e)
+
+}
+
+}
+
+}
+
+
+
+object NightShiftAttendanceEngine {
+
+
+
+private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+
+private val logDateFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy")
+
+
+
+fun resolveDutyDate(now: LocalDateTime = LocalDateTime.now()): LocalDate {
+
+return if (now.hour < 9) {
+
+now.toLocalDate().minusDays(1)
+
+} else {
+
+now.toLocalDate()
+
+}
+
+}
+
+
+
+fun recordShiftActivity(
+
+existingRecords: Map<String, AttendanceRecord>,
+
+now: LocalDateTime = LocalDateTime.now()
+
+): Map<String, AttendanceRecord> {
+
+val dutyDateKey = resolveDutyDate(now).toString()
+
+val currentTime24 = now.format(timeFormatter)
+
+val current = existingRecords[dutyDateKey]
+
+
+
+val updated = if (current == null || current.status != AttendanceStatus.PRESENT) {
+
+AttendanceRecord(
+
+dutyDate = dutyDateKey,
+
+status = AttendanceStatus.PRESENT,
+
+checkInTime = currentTime24,
+
+checkOutTime = null,
+
+autoMarked = true
+
+)
+
+} else {
+
+current.copy(checkOutTime = currentTime24)
+
+}
+
+
+
+return existingRecords.toMutableMap().apply { put(dutyDateKey, updated) }
+
+}
+
+
+
+fun syncFromBackupLogs(
+
+importedLogs: List<TripLog>,
+
+existingRecords: Map<String, AttendanceRecord>
+
+): Map<String, AttendanceRecord> {
+
+val merged = existingRecords.toMutableMap()
+
+
+
+importedLogs.forEach { log ->
+
+val shiftDate = resolveDutyDateFromLog(log) ?: return@forEach
+
+val key = shiftDate.toString()
+
+val existing = merged[key]
+
+
+
+if (existing != null && !existing.autoMarked) return@forEach
+
+
+
+val checkIn = log.timeOut.ifBlank { existing?.checkInTime ?: "20:00" }
+
+val checkOut = log.timeIn.ifBlank { existing?.checkOutTime }
+
+
+
+merged[key] = AttendanceRecord(
+
+dutyDate = key,
+
+status = AttendanceStatus.PRESENT,
+
+checkInTime = existing?.checkInTime ?: checkIn,
+
+checkOutTime = checkOut ?: existing?.checkOutTime,
+
+autoMarked = true
+
+)
+
+}
+
+
+
+return merged
+
+}
+
+
+
+private fun resolveDutyDateFromLog(log: TripLog): LocalDate? {
+
+if (log.timestamp > 0L) {
+
+val ldt = LocalDateTime.ofInstant(
+
+Instant.ofEpochMilli(log.timestamp),
+
+ZoneId.systemDefault()
+
+)
+
+return resolveDutyDate(ldt)
+
+}
+
+return try {
+
+val parsedDate = LocalDate.parse(log.date.trim(), logDateFormatter)
+
+val hour = log.timeOut.split(":").firstOrNull()?.toIntOrNull()
+
+if (hour != null && hour < 9) parsedDate.minusDays(1) else parsedDate
+
+} catch (_: Exception) {
+
+null
+
+}
+
+}
+
+
+
+fun setManualStatus(
+
+existingRecords: Map<String, AttendanceRecord>,
+
+date: LocalDate,
+
+status: AttendanceStatus
+
+): Map<String, AttendanceRecord> {
+
+val key = date.toString()
+
+val existing = existingRecords[key]
+
+val updated = AttendanceRecord(
+
+dutyDate = key,
+
+status = status,
+
+checkInTime = if (status == AttendanceStatus.PRESENT) existing?.checkInTime ?: "20:00" else null,
+
+checkOutTime = if (status == AttendanceStatus.PRESENT) existing?.checkOutTime ?: "06:00" else null,
+
+autoMarked = false
+
+)
+
+return existingRecords.toMutableMap().apply { put(key, updated) }
+
+}
+
+
+
+fun getMonthlySummary(
+
+records: Map<String, AttendanceRecord>,
+
+month: YearMonth
+
+): MonthlyAttendanceSummary {
+
+val prefix = month.toString()
+
+val monthRecords = records.values.filter { it.dutyDate.startsWith(prefix) }
+
+return MonthlyAttendanceSummary(
+
+dutyDays = monthRecords.count { it.status == AttendanceStatus.PRESENT },
+
+leaveDays = monthRecords.count { it.status == AttendanceStatus.LEAVE },
+
+offDays = monthRecords.count { it.status == AttendanceStatus.OFF }
+
+)
+
+}
+
 }
