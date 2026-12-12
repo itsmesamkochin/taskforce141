@@ -43,6 +43,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Checklist
@@ -65,6 +66,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -100,6 +102,7 @@ import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.delay
 import java.io.File
 import java.text.SimpleDateFormat
+import java.time.LocalDate
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
@@ -166,6 +169,7 @@ fun TaskForse141App(storage: StorageManager) {
     var spacingMode by remember { mutableStateOf(storage.loadSpacing()) }
     var profile by remember { mutableStateOf(storage.loadProfile()) }
     var logs by remember { mutableStateOf(storage.loadLogs()) }
+    var attendanceRecords by remember { mutableStateOf(storage.loadAttendance()) }
     var clockText by remember { mutableStateOf(currentTime24()) }
     var toastMessage by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
 
@@ -235,6 +239,34 @@ fun TaskForse141App(storage: StorageManager) {
         }
     }
 
+    // ML Kit OCR Camera Launcher
+    val ocrLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = storage.getLastOcrUri()
+        if (success && uri != null) {
+            PlateOcrHelper.scanPlateFromUri(
+                context = context,
+                imageUri = uri,
+                onResult = { detectedPlate ->
+                    if (detectedPlate.isNotBlank()) {
+                        vehNum = detectedPlate
+                        PlateOcrHelper.findDriverForVehicle(detectedPlate, logs)?.let { matchedDriver ->
+                            driverName = matchedDriver
+                        }
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        showToast("Plate scanned: $detectedPlate")
+                    } else {
+                        showToast("Plate could not be read", isError = true)
+                    }
+                },
+                onError = {
+                    showToast("OCR scan failed", isError = true)
+                }
+            )
+        }
+    }
+
     // Custom Font Picker Launcher
     val fontLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -301,8 +333,16 @@ fun TaskForse141App(storage: StorageManager) {
                     storage.saveProfile(importedProfile)
                     profile = importedProfile
                 }
+
+                val syncedAttendance = NightShiftAttendanceEngine.syncFromBackupLogs(
+                    importedLogs = importedLogs,
+                    existingRecords = attendanceRecords
+                )
+                storage.saveAttendance(syncedAttendance)
+                attendanceRecords = syncedAttendance
+
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                showToast("Imported ${importedLogs.size} record(s)")
+                showToast("Imported ${importedLogs.size} record(s) & synced attendance")
             } catch (_: Exception) {
                 showToast("Invalid JSON backup file", isError = true)
             }
@@ -425,6 +465,15 @@ fun TaskForse141App(storage: StorageManager) {
                                             }
                                         }
                                     },
+                                    onScanOcr = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        val uri = storage.createTempOcrUri(context)
+                                        if (uri != null) {
+                                            ocrLauncher.launch(uri)
+                                        } else {
+                                            showToast("Failed to initialize camera", isError = true)
+                                        }
+                                    },
                                     driverName = driverName,
                                     onDriverNameChange = { driverName = it },
                                     timeOut = timeOut,
@@ -469,6 +518,11 @@ fun TaskForse141App(storage: StorageManager) {
                                         val updated = listOf(entry) + logs
                                         storage.saveLogs(updated)
                                         logs = updated
+
+                                        val updatedAttendance = NightShiftAttendanceEngine.recordShiftActivity(attendanceRecords)
+                                        storage.saveAttendance(updatedAttendance)
+                                        attendanceRecords = updatedAttendance
+
                                         // Reset form
                                         primaryName = ""
                                         primaryDir = "Pick"
@@ -481,7 +535,7 @@ fun TaskForse141App(storage: StorageManager) {
                                         timeIn = ""
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         activeTab = NavTab.LOGS
-                                        showToast("Trip entry saved")
+                                        showToast("Trip saved & attendance marked")
                                     }
                                 )
                             }
@@ -507,6 +561,18 @@ fun TaskForse141App(storage: StorageManager) {
                                     themeMode = themeMode,
                                     spacingMode = spacingMode,
                                     hasCustomFont = customFontFamily != null,
+                                    attendanceSection = {
+                                        SettingsAttendanceCard(
+                                            attendanceRecords = attendanceRecords,
+                                            onUpdateAttendance = { date, status ->
+                                                val updated = NightShiftAttendanceEngine.setManualStatus(attendanceRecords, date, status)
+                                                storage.saveAttendance(updated)
+                                                attendanceRecords = updated
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                showToast("Attendance updated")
+                                            }
+                                        )
+                                    },
                                     onEditProfile = { showProfileDialog = true },
                                     onSelectSpacing = {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -938,6 +1004,7 @@ private fun NewEntryScreen(
     onRemoveExtra: (Int) -> Unit,
     vehNum: String,
     onVehNumChange: (String) -> Unit,
+    onScanOcr: () -> Unit,
     driverName: String,
     onDriverNameChange: (String) -> Unit,
     timeOut: String,
@@ -992,7 +1059,51 @@ private fun NewEntryScreen(
 
         GlassCard(palette, density) {
             CardSectionTitle(palette, "VEHICLE & DRIVER")
-            LabeledInput(palette, "VEHICLE NUMBER", vehNum, onVehNumChange)
+            FieldLabel(palette, "VEHICLE NUMBER")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 46.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.recessed)
+                        .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 13.dp, vertical = 12.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    BasicTextField(
+                        value = vehNum,
+                        onValueChange = onVehNumChange,
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            color = palette.textMain,
+                            fontSize = 16.sp,
+                            fontFamily = monoFont()
+                        ),
+                        cursorBrush = SolidColor(palette.textMain),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = palette.cardElevated,
+                    border = BorderStroke(1.dp, palette.border),
+                    modifier = Modifier.size(46.dp)
+                ) {
+                    IconButton(onClick = onScanOcr) {
+                        Icon(
+                            imageVector = Icons.Filled.CameraAlt,
+                            contentDescription = "Scan Plate",
+                            tint = palette.textMain,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
             Spacer(modifier = Modifier.height(density.fieldGap))
             LabeledInput(palette, "DRIVER NAME", driverName, onDriverNameChange)
         }
@@ -1402,6 +1513,7 @@ private fun ConfigScreen(
     themeMode: AppThemeMode,
     spacingMode: SpacingMode,
     hasCustomFont: Boolean,
+    attendanceSection: @Composable () -> Unit,
     onEditProfile: () -> Unit,
     onSelectSpacing: (SpacingMode) -> Unit,
     onPickCustomFont: () -> Unit,
@@ -1595,6 +1707,15 @@ private fun ConfigScreen(
                     )
                 }
             }
+        }
+
+        AccordionCard(
+            palette = palette,
+            title = "5. DUTY ATTENDANCE",
+            expanded = openSection == 5,
+            onToggle = { openSection = if (openSection == 5) 0 else 5 }
+        ) {
+            attendanceSection()
         }
     }
 }
