@@ -52,7 +52,13 @@ class StorageManager(private val context: Context) {
     fun saveSpacing(mode: SpacingMode) {
         prefs.edit().putString("spacing_mode", mode.key).apply()
     }
+fun loadCustomFontPath(): String? {
+    return prefs.getString("custom_font_path", null)
+}
 
+fun saveCustomFontPath(path: String) {
+    prefs.edit().putString("custom_font_path", path).apply()
+}
     fun exportBackupJson(profile: EscortProfile, logs: List<TripLog>): String {
         val root = JSONObject()
         root.put("app", "TASK FORSE 141")
