@@ -2,6 +2,7 @@ package com.taskforse141.app
 
 import android.content.Context
 import android.net.Uri
+import android.widget.Toast
 import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
@@ -25,6 +26,9 @@ class StorageManager(private val context: Context) {
                 if (!exists()) mkdirs()
             }
             val photoFile = File(ocrDir, "plate_scan_${System.currentTimeMillis()}.jpg")
+            if (!photoFile.exists()) {
+                photoFile.createNewFile()
+            }
             val uri = FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.fileprovider",
@@ -32,7 +36,12 @@ class StorageManager(private val context: Context) {
             )
             lastOcrUri = uri
             uri
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Toast.makeText(
+                context,
+                "Camera URI Error: ${e.message}",
+                Toast.LENGTH_LONG
+            ).show()
             null
         }
     }
