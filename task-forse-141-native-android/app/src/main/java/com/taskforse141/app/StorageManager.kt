@@ -41,19 +41,33 @@ class StorageManager(private val context: Context) {
 
     // ---------------- ATTENDANCE STORAGE ----------------
 
-    fun loadAttendance(): Map<String, String> {
+    fun loadAttendance(): Map<String, AttendanceRecord> {
         if (!attendanceFile.exists()) return emptyMap()
         return try {
             val raw = attendanceFile.readText(Charsets.UTF_8)
             val obj = JSONObject(raw)
-            val result = mutableMapOf<String, String>()
+            val result = mutableMapOf<String, AttendanceRecord>()
             val keys = obj.keys()
             while (keys.hasNext()) {
                 val dateKey = keys.next()
-                val status = obj.optString(dateKey, "").trim()
-                if (dateKey.isNotBlank() && status.isNotBlank()) {
-                    result[dateKey] = status
+                val recObj = obj.optJSONObject(dateKey) ?: continue
+                val statusStr = recObj.optString("status", AttendanceStatus.PRESENT.name)
+                val status = try {
+                    AttendanceStatus.valueOf(statusStr)
+                } catch (_: Exception) {
+                    AttendanceStatus.PRESENT
                 }
+                val checkIn = recObj.optString("checkInTime", "").ifBlank { null }
+                val checkOut = recObj.optString("checkOutTime", "").ifBlank { null }
+                val autoMarked = recObj.optBoolean("autoMarked", true)
+
+                result[dateKey] = AttendanceRecord(
+                    dutyDate = recObj.optString("dutyDate", dateKey),
+                    status = status,
+                    checkInTime = checkIn,
+                    checkOutTime = checkOut,
+                    autoMarked = autoMarked
+                )
             }
             result
         } catch (_: Exception) {
@@ -61,12 +75,19 @@ class StorageManager(private val context: Context) {
         }
     }
 
-    fun saveAttendance(records: Map<String, String>) {
-        val obj = JSONObject()
-        records.toSortedMap().forEach { (dateKey, status) ->
-            obj.put(dateKey, status)
+    fun saveAttendance(records: Map<String, AttendanceRecord>) {
+        val root = JSONObject()
+        records.toSortedMap().forEach { (dateKey, record) ->
+            val recObj = JSONObject().apply {
+                put("dutyDate", record.dutyDate)
+                put("status", record.status.name)
+                if (record.checkInTime != null) put("checkInTime", record.checkInTime)
+                if (record.checkOutTime != null) put("checkOutTime", record.checkOutTime)
+                put("autoMarked", record.autoMarked)
+            }
+            root.put(dateKey, recObj)
         }
-        attendanceFile.writeText(obj.toString(2), Charsets.UTF_8)
+        attendanceFile.writeText(root.toString(2), Charsets.UTF_8)
     }
 
     // ---------------- TRIP LOGS ----------------
@@ -127,7 +148,7 @@ class StorageManager(private val context: Context) {
     fun exportBackupJson(
         profile: EscortProfile,
         logs: List<TripLog>,
-        attendance: Map<String, String> = loadAttendance()
+        attendance: Map<String, AttendanceRecord> = loadAttendance()
     ): String {
         val root = JSONObject()
         root.put("app", "TASK FORSE 141")
@@ -140,8 +161,20 @@ class StorageManager(private val context: Context) {
             }
         )
         root.put("logs", serializeLogsArray(logs))
+
         val attObj = JSONObject()
-        attendance.toSortedMap().forEach { (k, v) -> attObj.put(k, v) }
+        attendance.toSortedMap().forEach { (k, rec) ->
+            attObj.put(
+                k,
+                JSONObject().apply {
+                    put("dutyDate", rec.dutyDate)
+                    put("status", rec.status.name)
+                    if (rec.checkInTime != null) put("checkInTime", rec.checkInTime)
+                    if (rec.checkOutTime != null) put("checkOutTime", rec.checkOutTime)
+                    put("autoMarked", rec.autoMarked)
+                }
+            )
+        }
         root.put("attendance", attObj)
         return root.toString(2)
     }
@@ -214,4 +247,30 @@ class StorageManager(private val context: Context) {
                     val p = paxArr.optJSONObject(j) ?: continue
                     passengers.add(
                         Passenger(
-                            name = p.optString("name", if (
+                            name = p.optString("name", if (j == 0) "Primary Passenger" else "Additional Passenger").trim(),
+                            id = p.optString("id", "").trim(),
+                            dest = p.optString("dest", "").trim(),
+                            type = if (p.optString("type", "Pick") == "Drop") "Drop" else "Pick"
+                        )
+                    )
+                }
+            } else {
+                passengers.add(Passenger(name = "Primary Passenger", type = "Pick"))
+            }
+            result.add(
+                TripLog(
+                    id = id,
+                    escortName = obj.optString("escortName", "Security Escort").trim(),
+                    passengers = passengers,
+                    vehNum = obj.optString("vehNum", "").trim(),
+                    driverName = obj.optString("driverName", "").trim(),
+                    timeOut = obj.optString("timeOut", "").trim(),
+                    timeIn = obj.optString("timeIn", "").trim(),
+                    date = obj.optString("date", dateFmt.format(Date(ts))),
+                    timestamp = ts
+                )
+            )
+        }
+        return result.sortedByDescending { it.timestamp }
+    }
+}
