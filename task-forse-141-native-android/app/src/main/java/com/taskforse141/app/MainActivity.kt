@@ -2,6 +2,7 @@ package com.taskforse141.app
 
 import android.app.TimePickerDialog
 import android.content.Context
+import android.graphics.Typeface
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -64,10 +65,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -75,6 +77,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -95,10 +98,19 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.delay
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+
+private val LocalAppFont = staticCompositionLocalOf<FontFamily?> { null }
+
+@Composable
+private fun monoFont(): FontFamily = LocalAppFont.current ?: FontFamily.Monospace
+
+@Composable
+private fun bodyFont(): FontFamily = LocalAppFont.current ?: FontFamily.SansSerif
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -157,6 +169,26 @@ fun TaskForse141App(storage: StorageManager) {
     var clockText by remember { mutableStateOf(currentTime24()) }
     var toastMessage by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
 
+    // Custom Font State
+    var customFontPath by remember { mutableStateOf(storage.loadCustomFontPath().orEmpty()) }
+    var fontVersion by remember { mutableIntStateOf(0) }
+    val customFontFamily = remember(customFontPath, fontVersion) {
+        if (customFontPath.isBlank()) {
+            null
+        } else {
+            try {
+                val file = File(customFontPath)
+                if (file.exists() && file.length() > 0L) {
+                    FontFamily(Typeface.createFromFile(file))
+                } else {
+                    null
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
     // New Entry Form State
     var primaryName by remember { mutableStateOf("") }
     var primaryDir by remember { mutableStateOf("Pick") }
@@ -203,6 +235,40 @@ fun TaskForse141App(storage: StorageManager) {
         }
     }
 
+    // Custom Font Picker Launcher
+    val fontLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val tempFile = File(context.filesDir, "custom_font_tmp.ttf")
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    tempFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                } ?: throw IllegalStateException("Empty font file")
+
+                // Validate that the picked file is a valid font
+                Typeface.createFromFile(tempFile)
+
+                val targetFile = File(context.filesDir, "custom_font.ttf")
+                if (targetFile.exists()) targetFile.delete()
+                if (!tempFile.renameTo(targetFile)) {
+                    tempFile.copyTo(targetFile, overwrite = true)
+                    tempFile.delete()
+                }
+
+                storage.saveCustomFontPath(targetFile.absolutePath)
+                customFontPath = targetFile.absolutePath
+                fontVersion++
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                showToast("Custom font applied")
+            } catch (_: Exception) {
+                showToast("Invalid font file (.ttf / .otf)", isError = true)
+            }
+        }
+    }
+
     // Export / Import Launchers
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -245,591 +311,608 @@ fun TaskForse141App(storage: StorageManager) {
 
     val activeTripsCount = logs.count { it.timeIn.isBlank() }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.bg)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-        ) {
-            // Sticky Header
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(palette.bg)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = activeTab.headerTitle,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 14.sp,
-                    letterSpacing = 0.8.sp,
-                    color = palette.textMain
-                )
-                Surface(
-                    shape = CircleShape,
-                    color = palette.card,
-                    border = BorderStroke(1.dp, palette.border),
-                    modifier = Modifier.clickable {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        showToast("OFFLINE STORAGE • $activeTripsCount active trip(s)")
-                    }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(palette.success)
-                        )
-                        Text(
-                            text = clockText,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
-                            color = palette.textMain
-                        )
-                        Text(
-                            text = "|",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            color = palette.textMuted
-                        )
-                        Text(
-                            text = if (activeTripsCount > 0) "$activeTripsCount ACTIVE" else "ONLINE",
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
-                            color = palette.textMain
-                        )
-                    }
-                }
-            }
-
-            HorizontalDivider(color = palette.border, thickness = 1.dp)
-
-            // Active Tab Content
-            Box(modifier = Modifier.weight(1f)) {
-                when (activeTab) {
-                    NavTab.NEW -> {
-                        NewEntryScreen(
-                            palette = palette,
-                            density = density,
-                            primaryName = primaryName,
-                            onPrimaryNameChange = { primaryName = it },
-                            primaryDir = primaryDir,
-                            onPrimaryDirChange = { primaryDir = it },
-                            primaryId = primaryId,
-                            onPrimaryIdChange = { primaryId = it },
-                            primaryDest = primaryDest,
-                            onPrimaryDestChange = { primaryDest = it },
-                            extraPassengers = extraPassengers,
-                            onAddPassenger = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                extraPassengers.add(Passenger())
-                            },
-                            onUpdateExtra = { idx, p -> extraPassengers[idx] = p },
-                            onRemoveExtra = { idx ->
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                extraPassengers.removeAt(idx)
-                            },
-                            vehNum = vehNum,
-                            onVehNumChange = { input ->
-                                vehNum = input
-                                val digits = input.filter { it.isDigit() }
-                                if (digits.length == 4) {
-                                    val matches = logs
-                                        .filter { it.vehNum.endsWith(digits) }
-                                        .map { it.vehNum to it.driverName }
-                                        .distinct()
-                                    if (matches.isNotEmpty()) {
-                                        vehicleMatches = matches
-                                    }
-                                }
-                            },
-                            driverName = driverName,
-                            onDriverNameChange = { driverName = it },
-                            timeOut = timeOut,
-                            onPickTimeOut = { open24HourTimePicker(context, timeOut) { timeOut = it } },
-                            onClearTimeOut = { timeOut = "" },
-                            timeIn = timeIn,
-                            onPickTimeIn = { open24HourTimePicker(context, timeIn) { timeIn = it } },
-                            onClearTimeIn = { timeIn = "" },
-                            onSave = {
-                                val paxList = mutableListOf(
-                                    Passenger(
-                                        name = primaryName.trim().ifBlank { "Primary Passenger" },
-                                        id = primaryId.trim(),
-                                        dest = primaryDest.trim(),
-                                        type = primaryDir
-                                    )
-                                )
-                                extraPassengers.forEach { p ->
-                                    if (p.name.isNotBlank() || p.id.isNotBlank() || p.dest.isNotBlank()) {
-                                        paxList.add(
-                                            Passenger(
-                                                name = p.name.trim().ifBlank { "Additional Passenger" },
-                                                id = p.id.trim(),
-                                                dest = p.dest.trim(),
-                                                type = primaryDir
-                                            )
-                                        )
-                                    }
-                                }
-                                val now = System.currentTimeMillis()
-                                val entry = TripLog(
-                                    id = now,
-                                    escortName = profile.name,
-                                    passengers = paxList,
-                                    vehNum = vehNum.trim(),
-                                    driverName = driverName.trim(),
-                                    timeOut = timeOut.trim(),
-                                    timeIn = timeIn.trim(),
-                                    date = currentDateStr(),
-                                    timestamp = now
-                                )
-                                val updated = listOf(entry) + logs
-                                storage.saveLogs(updated)
-                                logs = updated
-                                // Reset form
-                                primaryName = ""
-                                primaryDir = "Pick"
-                                primaryId = ""
-                                primaryDest = ""
-                                extraPassengers.clear()
-                                vehNum = ""
-                                driverName = ""
-                                timeOut = ""
-                                timeIn = ""
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                activeTab = NavTab.LOGS
-                                showToast("Trip entry saved")
-                            }
-                        )
-                    }
-
-                    NavTab.LOGS -> {
-                        LogsScreen(
-                            palette = palette,
-                            density = density,
-                            logs = logs,
-                            searchQuery = searchQuery,
-                            onSearchChange = { searchQuery = it },
-                            onCheckIn = { checkInTarget = it },
-                            onEdit = { editTarget = it },
-                            onDelete = { deleteTarget = it }
-                        )
-                    }
-
-                    NavTab.CONFIG -> {
-                        ConfigScreen(
-                            palette = palette,
-                            density = density,
-                            profile = profile,
-                            themeMode = themeMode,
-                            spacingMode = spacingMode,
-                            onEditProfile = { showProfileDialog = true },
-                            onSelectSpacing = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                spacingMode = it
-                                storage.saveSpacing(it)
-                            },
-                            onSelectTheme = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                themeMode = it
-                                storage.saveTheme(it)
-                            },
-                            onExportJson = {
-                                val dateTag = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-                                exportLauncher.launch("task-forse-141-backup-$dateTag.json")
-                            },
-                            onImportJson = {
-                                importLauncher.launch(arrayOf("application/json", "*/*"))
-                            },
-                            onPurgeAll = { showPurgeDialog = true }
-                        )
-                    }
-                }
-            }
-        }
-
-        // Floating Spatial Bottom Dock
-        BottomDock(
-            palette = palette,
-            activeTab = activeTab,
-            logsCount = logs.size,
-            onSelect = {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                activeTab = it
-            },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 12.dp)
-        )
-
-        // Toast Banner
-        AnimatedVisibility(
-            visible = toastMessage != null,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(top = 62.dp, start = 16.dp, end = 16.dp)
-        ) {
-            toastMessage?.let { (msg, isError) ->
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = palette.modalBg,
-                    border = BorderStroke(1.dp, palette.rimTop),
-                    shadowElevation = 10.dp
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isError) Icons.Filled.Warning else Icons.Filled.CheckCircle,
-                            contentDescription = null,
-                            tint = if (isError) palette.danger else palette.success,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = msg,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
-                            color = palette.textMain
-                        )
-                    }
-                }
-            }
-        }
-
-        // Splash Screen
-        AnimatedVisibility(
-            visible = showSplash,
-            exit = fadeOut(),
-            modifier = Modifier.fillMaxSize()
-        ) {
+    CompositionLocalProvider(LocalAppFont provides customFontFamily) {
+        ProvideTextStyle(value = TextStyle(fontFamily = customFontFamily ?: FontFamily.Default)) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(palette.bg),
-                contentAlignment = Alignment.Center
+                    .background(palette.bg)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = palette.cardElevated,
-                    border = BorderStroke(1.dp, palette.rimTop)
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
                 ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 28.dp, vertical = 18.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                    // Sticky Header
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(palette.bg)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "TASK FORSE 141",
-                            fontFamily = FontFamily.Monospace,
+                            text = activeTab.headerTitle,
+                            fontFamily = monoFont(),
                             fontWeight = FontWeight.ExtraBold,
-                            fontSize = 24.sp,
+                            fontSize = 14.sp,
+                            letterSpacing = 0.8.sp,
                             color = palette.textMain
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "EXECUTIVE MONO",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            letterSpacing = 2.5.sp,
-                            color = palette.textMuted
-                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = palette.card,
+                            border = BorderStroke(1.dp, palette.border),
+                            modifier = Modifier.clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showToast("OFFLINE STORAGE • $activeTripsCount active trip(s)")
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(palette.success)
+                                )
+                                Text(
+                                    text = clockText,
+                                    fontFamily = monoFont(),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    color = palette.textMain
+                                )
+                                Text(
+                                    text = "|",
+                                    fontFamily = monoFont(),
+                                    fontSize = 11.sp,
+                                    color = palette.textMuted
+                                )
+                                Text(
+                                    text = if (activeTripsCount > 0) "$activeTripsCount ACTIVE" else "ONLINE",
+                                    fontFamily = monoFont(),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    color = palette.textMain
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = palette.border, thickness = 1.dp)
+
+                    // Active Tab Content
+                    Box(modifier = Modifier.weight(1f)) {
+                        when (activeTab) {
+                            NavTab.NEW -> {
+                                NewEntryScreen(
+                                    palette = palette,
+                                    density = density,
+                                    primaryName = primaryName,
+                                    onPrimaryNameChange = { primaryName = it },
+                                    primaryDir = primaryDir,
+                                    onPrimaryDirChange = { primaryDir = it },
+                                    primaryId = primaryId,
+                                    onPrimaryIdChange = { primaryId = it },
+                                    primaryDest = primaryDest,
+                                    onPrimaryDestChange = { primaryDest = it },
+                                    extraPassengers = extraPassengers,
+                                    onAddPassenger = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        extraPassengers.add(Passenger())
+                                    },
+                                    onUpdateExtra = { idx, p -> extraPassengers[idx] = p },
+                                    onRemoveExtra = { idx ->
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        extraPassengers.removeAt(idx)
+                                    },
+                                    vehNum = vehNum,
+                                    onVehNumChange = { input ->
+                                        vehNum = input
+                                        val digits = input.filter { it.isDigit() }
+                                        if (digits.length == 4) {
+                                            val matches = logs
+                                                .filter { it.vehNum.endsWith(digits) }
+                                                .map { it.vehNum to it.driverName }
+                                                .distinct()
+                                            if (matches.isNotEmpty()) {
+                                                vehicleMatches = matches
+                                            }
+                                        }
+                                    },
+                                    driverName = driverName,
+                                    onDriverNameChange = { driverName = it },
+                                    timeOut = timeOut,
+                                    onPickTimeOut = { open24HourTimePicker(context, timeOut) { timeOut = it } },
+                                    onClearTimeOut = { timeOut = "" },
+                                    timeIn = timeIn,
+                                    onPickTimeIn = { open24HourTimePicker(context, timeIn) { timeIn = it } },
+                                    onClearTimeIn = { timeIn = "" },
+                                    onSave = {
+                                        val paxList = mutableListOf(
+                                            Passenger(
+                                                name = primaryName.trim().ifBlank { "Primary Passenger" },
+                                                id = primaryId.trim(),
+                                                dest = primaryDest.trim(),
+                                                type = primaryDir
+                                            )
+                                        )
+                                        extraPassengers.forEach { p ->
+                                            if (p.name.isNotBlank() || p.id.isNotBlank() || p.dest.isNotBlank()) {
+                                                paxList.add(
+                                                    Passenger(
+                                                        name = p.name.trim().ifBlank { "Additional Passenger" },
+                                                        id = p.id.trim(),
+                                                        dest = p.dest.trim(),
+                                                        type = primaryDir
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        val now = System.currentTimeMillis()
+                                        val entry = TripLog(
+                                            id = now,
+                                            escortName = profile.name,
+                                            passengers = paxList,
+                                            vehNum = vehNum.trim(),
+                                            driverName = driverName.trim(),
+                                            timeOut = timeOut.trim(),
+                                            timeIn = timeIn.trim(),
+                                            date = currentDateStr(),
+                                            timestamp = now
+                                        )
+                                        val updated = listOf(entry) + logs
+                                        storage.saveLogs(updated)
+                                        logs = updated
+                                        // Reset form
+                                        primaryName = ""
+                                        primaryDir = "Pick"
+                                        primaryId = ""
+                                        primaryDest = ""
+                                        extraPassengers.clear()
+                                        vehNum = ""
+                                        driverName = ""
+                                        timeOut = ""
+                                        timeIn = ""
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        activeTab = NavTab.LOGS
+                                        showToast("Trip entry saved")
+                                    }
+                                )
+                            }
+
+                            NavTab.LOGS -> {
+                                LogsScreen(
+                                    palette = palette,
+                                    density = density,
+                                    logs = logs,
+                                    searchQuery = searchQuery,
+                                    onSearchChange = { searchQuery = it },
+                                    onCheckIn = { checkInTarget = it },
+                                    onEdit = { editTarget = it },
+                                    onDelete = { deleteTarget = it }
+                                )
+                            }
+
+                            NavTab.CONFIG -> {
+                                ConfigScreen(
+                                    palette = palette,
+                                    density = density,
+                                    profile = profile,
+                                    themeMode = themeMode,
+                                    spacingMode = spacingMode,
+                                    hasCustomFont = customFontFamily != null,
+                                    onEditProfile = { showProfileDialog = true },
+                                    onSelectSpacing = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        spacingMode = it
+                                        storage.saveSpacing(it)
+                                    },
+                                    onPickCustomFont = {
+                                        fontLauncher.launch(arrayOf("*/*"))
+                                    },
+                                    onResetCustomFont = {
+                                        val targetFile = File(context.filesDir, "custom_font.ttf")
+                                        if (targetFile.exists()) targetFile.delete()
+                                        storage.saveCustomFontPath("")
+                                        customFontPath = ""
+                                        fontVersion++
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        showToast("Default font restored")
+                                    },
+                                    onSelectTheme = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        themeMode = it
+                                        storage.saveTheme(it)
+                                    },
+                                    onExportJson = {
+                                        val dateTag = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                                        exportLauncher.launch("task-forse-141-backup-$dateTag.json")
+                                    },
+                                    onImportJson = {
+                                        importLauncher.launch(arrayOf("application/json", "*/*"))
+                                    },
+                                    onPurgeAll = { showPurgeDialog = true }
+                                )
+                            }
+                        }
                     }
                 }
-            }
-        }
-    }
 
-    // ==================== MODALS / BOTTOM SHEETS ====================
-
-    // 1. Check-In Sheet
-    checkInTarget?.let { target ->
-        var pickedTime by remember(target.id) { mutableStateOf(currentTime24()) }
-        BottomSheetDialog(palette = palette, onDismiss = { checkInTarget = null }) {
-            SheetHeader(palette, "CONFIRM RETURN TIME", "Set check-in time for active trip")
-            GlassCard(palette, density) {
-                TimeField(
+                // Floating Spatial Bottom Dock
+                BottomDock(
                     palette = palette,
-                    label = "TIME IN",
-                    value = pickedTime,
-                    onClick = { open24HourTimePicker(context, pickedTime) { pickedTime = it } },
-                    onClear = { pickedTime = "" }
+                    activeTab = activeTab,
+                    logsCount = logs.size,
+                    onSelect = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        activeTab = it
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
                 )
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-            PrimaryButton(palette, "CONFIRM CHECK IN", Icons.Filled.CheckCircle) {
-                if (pickedTime.isNotBlank()) {
-                    val updated = logs.map { if (it.id == target.id) it.copy(timeIn = pickedTime) else it }
-                    storage.saveLogs(updated)
-                    logs = updated
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    checkInTarget = null
-                    showToast("Checked in at $pickedTime")
-                }
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            SecondaryButton(palette, "CANCEL", null) { checkInTarget = null }
-        }
-    }
 
-    // 2. Edit Trip Sheet
-    editTarget?.let { target ->
-        val firstPax = target.passengers.firstOrNull() ?: Passenger()
-        var eName by remember(target.id) { mutableStateOf(firstPax.name) }
-        var eDir by remember(target.id) { mutableStateOf(firstPax.type) }
-        var eId by remember(target.id) { mutableStateOf(firstPax.id) }
-        var eDest by remember(target.id) { mutableStateOf(firstPax.dest) }
-        val eExtras = remember(target.id) {
-            mutableStateListOf<Passenger>().apply {
-                if (target.passengers.size > 1) addAll(target.passengers.drop(1))
-            }
-        }
-        var eVeh by remember(target.id) { mutableStateOf(target.vehNum) }
-        var eDriver by remember(target.id) { mutableStateOf(target.driverName) }
-        var eTimeOut by remember(target.id) { mutableStateOf(target.timeOut) }
-        var eTimeIn by remember(target.id) { mutableStateOf(target.timeIn) }
-
-        BottomSheetDialog(palette = palette, onDismiss = { editTarget = null }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 580.dp)
-                    .verticalScroll(rememberScrollState())
-            ) {
-                SheetHeader(palette, "EDIT TRIP RECORD", "Modify all details of this trip")
-
-                GlassCard(palette, density) {
-                    CardSectionTitle(palette, "PRIMARY PASSENGER")
-                    LabeledInput(palette, "FULL NAME", eName, { eName = it })
-                    Spacer(modifier = Modifier.height(density.fieldGap))
-                    FieldLabel(palette, "TRIP DIRECTION")
-                    SegmentedRow(
-                        palette = palette,
-                        options = listOf("Pick" to "PICK", "Drop" to "DROP"),
-                        selectedKey = eDir,
-                        onSelect = { eDir = it }
-                    )
-                    Spacer(modifier = Modifier.height(density.fieldGap))
-                    LabeledInput(palette, "ID NUMBER", eId, { eId = it }, numeric = true)
-                    Spacer(modifier = Modifier.height(density.fieldGap))
-                    LabeledInput(palette, "DESTINATION", eDest, { eDest = it })
+                // Toast Banner
+                AnimatedVisibility(
+                    visible = toastMessage != null,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 62.dp, start = 16.dp, end = 16.dp)
+                ) {
+                    toastMessage?.let { (msg, isError) ->
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = palette.modalBg,
+                            border = BorderStroke(1.dp, palette.rimTop),
+                            shadowElevation = 10.dp
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isError) Icons.Filled.Warning else Icons.Filled.CheckCircle,
+                                    contentDescription = null,
+                                    tint = if (isError) palette.danger else palette.success,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = msg,
+                                    fontFamily = monoFont(),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    color = palette.textMain
+                                )
+                            }
+                        }
+                    }
                 }
 
-                Spacer(modifier = Modifier.height(density.sectionGap))
+                // Splash Screen
+                AnimatedVisibility(
+                    visible = showSplash,
+                    exit = fadeOut(),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(palette.bg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = palette.cardElevated,
+                            border = BorderStroke(1.dp, palette.rimTop)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 28.dp, vertical = 18.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = "TASK FORSE 141",
+                                    fontFamily = monoFont(),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 24.sp,
+                                    color = palette.textMain
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "EXECUTIVE MONO",
+                                    fontFamily = monoFont(),
+                                    fontSize = 11.sp,
+                                    letterSpacing = 2.5.sp,
+                                    color = palette.textMuted
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
-                GlassCard(palette, density) {
-                    CardSectionTitle(palette, "ADDITIONAL PASSENGERS")
-                    eExtras.forEachIndexed { idx, pax ->
-                        PassengerSubCard(
+            // ==================== MODALS / BOTTOM SHEETS ====================
+
+            // 1. Check-In Sheet
+            checkInTarget?.let { target ->
+                var pickedTime by remember(target.id) { mutableStateOf(currentTime24()) }
+                BottomSheetDialog(palette = palette, onDismiss = { checkInTarget = null }) {
+                    SheetHeader(palette, "CONFIRM RETURN TIME", "Set check-in time for active trip")
+                    GlassCard(palette, density) {
+                        TimeField(
                             palette = palette,
-                            density = density,
-                            passenger = pax,
-                            onChange = { eExtras[idx] = it },
-                            onRemove = { eExtras.removeAt(idx) }
+                            label = "TIME IN",
+                            value = pickedTime,
+                            onClick = { open24HourTimePicker(context, pickedTime) { pickedTime = it } },
+                            onClear = { pickedTime = "" }
                         )
-                        Spacer(modifier = Modifier.height(10.dp))
                     }
-                    SecondaryButton(palette, "ADD PASSENGER", Icons.Filled.Add) {
-                        eExtras.add(Passenger())
+                    Spacer(modifier = Modifier.height(12.dp))
+                    PrimaryButton(palette, "CONFIRM CHECK IN", Icons.Filled.CheckCircle) {
+                        if (pickedTime.isNotBlank()) {
+                            val updated = logs.map { if (it.id == target.id) it.copy(timeIn = pickedTime) else it }
+                            storage.saveLogs(updated)
+                            logs = updated
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            checkInTarget = null
+                            showToast("Checked in at $pickedTime")
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    SecondaryButton(palette, "CANCEL", null) { checkInTarget = null }
+                }
+            }
+
+            // 2. Edit Trip Sheet
+            editTarget?.let { target ->
+                val firstPax = target.passengers.firstOrNull() ?: Passenger()
+                var eName by remember(target.id) { mutableStateOf(firstPax.name) }
+                var eDir by remember(target.id) { mutableStateOf(firstPax.type) }
+                var eId by remember(target.id) { mutableStateOf(firstPax.id) }
+                var eDest by remember(target.id) { mutableStateOf(firstPax.dest) }
+                val eExtras = remember(target.id) {
+                    mutableStateListOf<Passenger>().apply {
+                        if (target.passengers.size > 1) addAll(target.passengers.drop(1))
                     }
                 }
+                var eVeh by remember(target.id) { mutableStateOf(target.vehNum) }
+                var eDriver by remember(target.id) { mutableStateOf(target.driverName) }
+                var eTimeOut by remember(target.id) { mutableStateOf(target.timeOut) }
+                var eTimeIn by remember(target.id) { mutableStateOf(target.timeIn) }
 
-                Spacer(modifier = Modifier.height(density.sectionGap))
+                BottomSheetDialog(palette = palette, onDismiss = { editTarget = null }) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 580.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        SheetHeader(palette, "EDIT TRIP RECORD", "Modify all details of this trip")
 
-                GlassCard(palette, density) {
-                    CardSectionTitle(palette, "VEHICLE & DRIVER")
-                    LabeledInput(palette, "VEHICLE NUMBER", eVeh, { eVeh = it })
-                    Spacer(modifier = Modifier.height(density.fieldGap))
-                    LabeledInput(palette, "DRIVER NAME", eDriver, { eDriver = it })
-                }
+                        GlassCard(palette, density) {
+                            CardSectionTitle(palette, "PRIMARY PASSENGER")
+                            LabeledInput(palette, "FULL NAME", eName, { eName = it })
+                            Spacer(modifier = Modifier.height(density.fieldGap))
+                            FieldLabel(palette, "TRIP DIRECTION")
+                            SegmentedRow(
+                                palette = palette,
+                                options = listOf("Pick" to "PICK", "Drop" to "DROP"),
+                                selectedKey = eDir,
+                                onSelect = { eDir = it }
+                            )
+                            Spacer(modifier = Modifier.height(density.fieldGap))
+                            LabeledInput(palette, "ID NUMBER", eId, { eId = it }, numeric = true)
+                            Spacer(modifier = Modifier.height(density.fieldGap))
+                            LabeledInput(palette, "DESTINATION", eDest, { eDest = it })
+                        }
 
-                Spacer(modifier = Modifier.height(density.sectionGap))
+                        Spacer(modifier = Modifier.height(density.sectionGap))
 
-                GlassCard(palette, density) {
-                    CardSectionTitle(palette, "TIME SCHEDULE")
-                    TimeField(
-                        palette = palette,
-                        label = "TIME OUT",
-                        value = eTimeOut,
-                        onClick = { open24HourTimePicker(context, eTimeOut) { eTimeOut = it } },
-                        onClear = { eTimeOut = "" }
-                    )
-                    Spacer(modifier = Modifier.height(density.fieldGap))
-                    TimeField(
-                        palette = palette,
-                        label = "TIME IN",
-                        value = eTimeIn,
-                        onClick = { open24HourTimePicker(context, eTimeIn) { eTimeIn = it } },
-                        onClear = { eTimeIn = "" }
-                    )
-                }
+                        GlassCard(palette, density) {
+                            CardSectionTitle(palette, "ADDITIONAL PASSENGERS")
+                            eExtras.forEachIndexed { idx, pax ->
+                                PassengerSubCard(
+                                    palette = palette,
+                                    density = density,
+                                    passenger = pax,
+                                    onChange = { eExtras[idx] = it },
+                                    onRemove = { eExtras.removeAt(idx) }
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                            }
+                            SecondaryButton(palette, "ADD PASSENGER", Icons.Filled.Add) {
+                                eExtras.add(Passenger())
+                            }
+                        }
 
-                Spacer(modifier = Modifier.height(14.dp))
-                PrimaryButton(palette, "UPDATE RECORD", Icons.Filled.Edit) {
-                    val updatedPax = mutableListOf(
-                        Passenger(
-                            name = eName.trim().ifBlank { "Primary Passenger" },
-                            id = eId.trim(),
-                            dest = eDest.trim(),
-                            type = eDir
-                        )
-                    )
-                    eExtras.forEach { p ->
-                        if (p.name.isNotBlank() || p.id.isNotBlank() || p.dest.isNotBlank()) {
-                            updatedPax.add(
+                        Spacer(modifier = Modifier.height(density.sectionGap))
+
+                        GlassCard(palette, density) {
+                            CardSectionTitle(palette, "VEHICLE & DRIVER")
+                            LabeledInput(palette, "VEHICLE NUMBER", eVeh, { eVeh = it })
+                            Spacer(modifier = Modifier.height(density.fieldGap))
+                            LabeledInput(palette, "DRIVER NAME", eDriver, { eDriver = it })
+                        }
+
+                        Spacer(modifier = Modifier.height(density.sectionGap))
+
+                        GlassCard(palette, density) {
+                            CardSectionTitle(palette, "TIME SCHEDULE")
+                            TimeField(
+                                palette = palette,
+                                label = "TIME OUT",
+                                value = eTimeOut,
+                                onClick = { open24HourTimePicker(context, eTimeOut) { eTimeOut = it } },
+                                onClear = { eTimeOut = "" }
+                            )
+                            Spacer(modifier = Modifier.height(density.fieldGap))
+                            TimeField(
+                                palette = palette,
+                                label = "TIME IN",
+                                value = eTimeIn,
+                                onClick = { open24HourTimePicker(context, eTimeIn) { eTimeIn = it } },
+                                onClear = { eTimeIn = "" }
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        PrimaryButton(palette, "UPDATE RECORD", Icons.Filled.Edit) {
+                            val updatedPax = mutableListOf(
                                 Passenger(
-                                    name = p.name.trim().ifBlank { "Additional Passenger" },
-                                    id = p.id.trim(),
-                                    dest = p.dest.trim(),
+                                    name = eName.trim().ifBlank { "Primary Passenger" },
+                                    id = eId.trim(),
+                                    dest = eDest.trim(),
                                     type = eDir
                                 )
                             )
-                        }
-                    }
-                    val updated = logs.map {
-                        if (it.id == target.id) {
-                            it.copy(
-                                passengers = updatedPax,
-                                vehNum = eVeh.trim(),
-                                driverName = eDriver.trim(),
-                                timeOut = eTimeOut.trim(),
-                                timeIn = eTimeIn.trim()
-                            )
-                        } else it
-                    }
-                    storage.saveLogs(updated)
-                    logs = updated
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    editTarget = null
-                    showToast("Trip record updated")
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                SecondaryButton(palette, "CANCEL", null) { editTarget = null }
-            }
-        }
-    }
-
-    // 3. Delete Trip Confirmation
-    deleteTarget?.let { target ->
-        BottomSheetDialog(palette = palette, onDismiss = { deleteTarget = null }) {
-            SheetHeader(palette, "DELETE TRIP ENTRY", "Permanently remove this record from local logs?")
-            DangerButton("CONFIRM DELETE") {
-                val updated = logs.filterNot { it.id == target.id }
-                storage.saveLogs(updated)
-                logs = updated
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                deleteTarget = null
-                showToast("Trip deleted")
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            SecondaryButton(palette, "CANCEL", null) { deleteTarget = null }
-        }
-    }
-
-    // 4. Vehicle Quick Lookup Sheet
-    if (vehicleMatches.isNotEmpty()) {
-        BottomSheetDialog(palette = palette, onDismiss = { vehicleMatches = emptyList() }) {
-            SheetHeader(palette, "VEHICLE MATCHES", "Tap a previous record to auto-fill")
-            GlassCard(palette, density) {
-                vehicleMatches.forEachIndexed { idx, (v, d) ->
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = palette.recessed,
-                        border = BorderStroke(1.dp, palette.border),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                vehNum = v
-                                driverName = d
-                                vehicleMatches = emptyList()
+                            eExtras.forEach { p ->
+                                if (p.name.isNotBlank() || p.id.isNotBlank() || p.dest.isNotBlank()) {
+                                    updatedPax.add(
+                                        Passenger(
+                                            name = p.name.trim().ifBlank { "Additional Passenger" },
+                                            id = p.id.trim(),
+                                            dest = p.dest.trim(),
+                                            type = eDir
+                                        )
+                                    )
+                                }
                             }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "$v // ${d.ifBlank { "Unknown Driver" }}",
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                color = palette.textMain
-                            )
+                            val updated = logs.map {
+                                if (it.id == target.id) {
+                                    it.copy(
+                                        passengers = updatedPax,
+                                        vehNum = eVeh.trim(),
+                                        driverName = eDriver.trim(),
+                                        timeOut = eTimeOut.trim(),
+                                        timeIn = eTimeIn.trim()
+                                    )
+                                } else it
+                            }
+                            storage.saveLogs(updated)
+                            logs = updated
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            editTarget = null
+                            showToast("Trip record updated")
                         }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        SecondaryButton(palette, "CANCEL", null) { editTarget = null }
                     }
-                    if (idx < vehicleMatches.lastIndex) Spacer(modifier = Modifier.height(8.dp))
                 }
             }
-            Spacer(modifier = Modifier.height(10.dp))
-            SecondaryButton(palette, "CANCEL", null) { vehicleMatches = emptyList() }
-        }
-    }
 
-    // 5. Escort Profile Sheet
-    if (showProfileDialog) {
-        var pName by remember { mutableStateOf(if (profile.name == "Security Escort") "" else profile.name) }
-        var pId by remember { mutableStateOf(profile.id) }
-        BottomSheetDialog(palette = palette, onDismiss = { showProfileDialog = false }) {
-            SheetHeader(palette, "ESCORT PROFILE", "Credentials attached to saved logs.")
-            GlassCard(palette, density) {
-                LabeledInput(palette, "ESCORT NAME", pName, { pName = it })
-                Spacer(modifier = Modifier.height(density.fieldGap))
-                LabeledInput(palette, "BADGE ID", pId, { pId = it }, numeric = true)
+            // 3. Delete Trip Confirmation
+            deleteTarget?.let { target ->
+                BottomSheetDialog(palette = palette, onDismiss = { deleteTarget = null }) {
+                    SheetHeader(palette, "DELETE TRIP ENTRY", "Permanently remove this record from local logs?")
+                    DangerButton("CONFIRM DELETE") {
+                        val updated = logs.filterNot { it.id == target.id }
+                        storage.saveLogs(updated)
+                        logs = updated
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        deleteTarget = null
+                        showToast("Trip deleted")
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    SecondaryButton(palette, "CANCEL", null) { deleteTarget = null }
+                }
             }
-            Spacer(modifier = Modifier.height(12.dp))
-            PrimaryButton(palette, "SAVE PROFILE", Icons.Filled.Check) {
-                val updated = EscortProfile(
-                    name = pName.trim().ifBlank { "Security Escort" },
-                    id = pId.trim()
-                )
-                storage.saveProfile(updated)
-                profile = updated
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                showProfileDialog = false
-                showToast("Escort profile saved")
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            SecondaryButton(palette, "CANCEL", null) { showProfileDialog = false }
-        }
-    }
 
-    // 6. Purge Confirmation Sheet
-    if (showPurgeDialog) {
-        BottomSheetDialog(palette = palette, onDismiss = { showPurgeDialog = false }) {
-            SheetHeader(palette, "PURGE LOCAL RECORDS", "Delete every saved trip log from this device?")
-            DangerButton("PURGE ALL RECORDS") {
-                storage.saveLogs(emptyList())
-                logs = emptyList()
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                showPurgeDialog = false
-                showToast("All local records purged")
+            // 4. Vehicle Quick Lookup Sheet
+            if (vehicleMatches.isNotEmpty()) {
+                BottomSheetDialog(palette = palette, onDismiss = { vehicleMatches = emptyList() }) {
+                    SheetHeader(palette, "VEHICLE MATCHES", "Tap a previous record to auto-fill")
+                    GlassCard(palette, density) {
+                        vehicleMatches.forEachIndexed { idx, (v, d) ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = palette.recessed,
+                                border = BorderStroke(1.dp, palette.border),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        vehNum = v
+                                        driverName = d
+                                        vehicleMatches = emptyList()
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "$v // ${d.ifBlank { "Unknown Driver" }}",
+                                        fontFamily = monoFont(),
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = palette.textMain
+                                    )
+                                }
+                            }
+                            if (idx < vehicleMatches.lastIndex) Spacer(modifier = Modifier.height(8.dp))
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    SecondaryButton(palette, "CANCEL", null) { vehicleMatches = emptyList() }
+                }
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            SecondaryButton(palette, "CANCEL", null) { showPurgeDialog = false }
+
+            // 5. Escort Profile Sheet
+            if (showProfileDialog) {
+                var pName by remember { mutableStateOf(if (profile.name == "Security Escort") "" else profile.name) }
+                var pId by remember { mutableStateOf(profile.id) }
+                BottomSheetDialog(palette = palette, onDismiss = { showProfileDialog = false }) {
+                    SheetHeader(palette, "ESCORT PROFILE", "Credentials attached to saved logs.")
+                    GlassCard(palette, density) {
+                        LabeledInput(palette, "ESCORT NAME", pName, { pName = it })
+                        Spacer(modifier = Modifier.height(density.fieldGap))
+                        LabeledInput(palette, "BADGE ID", pId, { pId = it }, numeric = true)
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    PrimaryButton(palette, "SAVE PROFILE", Icons.Filled.Check) {
+                        val updated = EscortProfile(
+                            name = pName.trim().ifBlank { "Security Escort" },
+                            id = pId.trim()
+                        )
+                        storage.saveProfile(updated)
+                        profile = updated
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        showProfileDialog = false
+                        showToast("Escort profile saved")
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    SecondaryButton(palette, "CANCEL", null) { showProfileDialog = false }
+                }
+            }
+
+            // 6. Purge Confirmation Sheet
+            if (showPurgeDialog) {
+                BottomSheetDialog(palette = palette, onDismiss = { showPurgeDialog = false }) {
+                    SheetHeader(palette, "PURGE LOCAL RECORDS", "Delete every saved trip log from this device?")
+                    DangerButton("PURGE ALL RECORDS") {
+                        storage.saveLogs(emptyList())
+                        logs = emptyList()
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        showPurgeDialog = false
+                        showToast("All local records purged")
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    SecondaryButton(palette, "CANCEL", null) { showPurgeDialog = false }
+                }
+            }
         }
     }
 }
@@ -987,7 +1070,8 @@ private fun LogsScreen(
                         singleLine = true,
                         textStyle = TextStyle(
                             color = palette.textMain,
-                            fontSize = 15.sp
+                            fontSize = 15.sp,
+                            fontFamily = bodyFont()
                         ),
                         cursorBrush = SolidColor(palette.textMain),
                         modifier = Modifier.weight(1f)
@@ -1016,7 +1100,7 @@ private fun LogsScreen(
                 ) {
                     Text(
                         text = "NO RECORDS FOUND",
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = monoFont(),
                         fontSize = 12.sp,
                         color = palette.textMuted
                     )
@@ -1068,7 +1152,7 @@ private fun TripLogCard(
                 ) {
                     Text(
                         text = log.date,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = monoFont(),
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.sp,
                         color = palette.textMuted
@@ -1083,7 +1167,7 @@ private fun TripLogCard(
                 ) {
                     Text(
                         text = "${log.timeOut.ifBlank { "--:--" }} ›",
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = monoFont(),
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.sp,
                         color = palette.textMuted
@@ -1107,7 +1191,7 @@ private fun TripLogCard(
                                 )
                                 Text(
                                     text = "IN TRIP",
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = monoFont(),
                                     fontWeight = FontWeight.ExtraBold,
                                     fontSize = 10.sp,
                                     color = palette.success
@@ -1117,7 +1201,7 @@ private fun TripLogCard(
                     } else {
                         Text(
                             text = log.timeIn,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = monoFont(),
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.sp,
                             color = palette.textMain
@@ -1147,7 +1231,7 @@ private fun TripLogCard(
                             ) {
                                 Text(
                                     text = p.type.uppercase(),
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = monoFont(),
                                     fontWeight = FontWeight.ExtraBold,
                                     fontSize = 9.5.sp,
                                     color = palette.textMuted,
@@ -1176,7 +1260,7 @@ private fun TripLogCard(
                                 ) {
                                     Text(
                                         text = "ID: ${p.id}",
-                                        fontFamily = FontFamily.Monospace,
+                                        fontFamily = monoFont(),
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 12.sp,
                                         color = palette.textMain,
@@ -1245,7 +1329,7 @@ private fun TripLogCard(
                         )
                         Text(
                             text = log.vehNum.ifBlank { "N/A" },
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = monoFont(),
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 14.sp,
                             color = palette.textMain
@@ -1295,7 +1379,7 @@ private fun TripLogCard(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "CHECK IN",
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = monoFont(),
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 11.sp,
                             color = palette.success
@@ -1317,8 +1401,11 @@ private fun ConfigScreen(
     profile: EscortProfile,
     themeMode: AppThemeMode,
     spacingMode: SpacingMode,
+    hasCustomFont: Boolean,
     onEditProfile: () -> Unit,
     onSelectSpacing: (SpacingMode) -> Unit,
+    onPickCustomFont: () -> Unit,
+    onResetCustomFont: () -> Unit,
     onSelectTheme: (AppThemeMode) -> Unit,
     onExportJson: () -> Unit,
     onImportJson: () -> Unit,
@@ -1347,7 +1434,7 @@ private fun ConfigScreen(
             )
             Text(
                 text = if (profile.id.isNotBlank()) "ID: ${profile.id}" else "ID: Unassigned",
-                fontFamily = FontFamily.Monospace,
+                fontFamily = monoFont(),
                 fontSize = 11.sp,
                 color = palette.textMuted,
                 modifier = Modifier.padding(top = 3.dp)
@@ -1369,6 +1456,53 @@ private fun ConfigScreen(
                 selectedKey = spacingMode.key,
                 onSelect = { onSelectSpacing(SpacingMode.fromKey(it)) }
             )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            FieldLabel(palette, "CUSTOM FONT (.TTF / .OTF)")
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = palette.recessed,
+                border = BorderStroke(1.dp, palette.border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "ACTIVE FONT",
+                        fontFamily = monoFont(),
+                        fontSize = 10.5.sp,
+                        color = palette.textMuted
+                    )
+                    Text(
+                        text = if (hasCustomFont) "CUSTOM FONT" else "DEFAULT MONO",
+                        fontFamily = monoFont(),
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 10.5.sp,
+                        color = if (hasCustomFont) palette.success else palette.textMain
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            SecondaryButton(
+                palette = palette,
+                text = "SELECT CUSTOM FONT FILE",
+                icon = Icons.Filled.Upload,
+                onClick = onPickCustomFont
+            )
+            if (hasCustomFont) {
+                Spacer(modifier = Modifier.height(8.dp))
+                SecondaryButton(
+                    palette = palette,
+                    text = "RESET DEFAULT FONT",
+                    icon = Icons.Filled.Close,
+                    onClick = onResetCustomFont
+                )
+            }
         }
 
         AccordionCard(
@@ -1406,13 +1540,13 @@ private fun ConfigScreen(
                 ) {
                     Text(
                         text = "STORAGE ENGINE",
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = monoFont(),
                         fontSize = 10.5.sp,
                         color = palette.textMuted
                     )
                     Text(
                         text = "LOCAL NATIVE",
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = monoFont(),
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 10.5.sp,
                         color = palette.success
@@ -1454,7 +1588,7 @@ private fun ConfigScreen(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = "PURGE LOCAL RECORDS",
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = monoFont(),
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.sp,
                         color = palette.danger
@@ -1490,7 +1624,7 @@ private fun GlassCard(
 private fun CardSectionTitle(palette: GlassPalette, text: String) {
     Text(
         text = text,
-        fontFamily = FontFamily.Monospace,
+        fontFamily = monoFont(),
         fontWeight = FontWeight.Bold,
         fontSize = 10.5.sp,
         letterSpacing = 0.9.sp,
@@ -1503,7 +1637,7 @@ private fun CardSectionTitle(palette: GlassPalette, text: String) {
 private fun FieldLabel(palette: GlassPalette, text: String) {
     Text(
         text = text,
-        fontFamily = FontFamily.Monospace,
+        fontFamily = monoFont(),
         fontWeight = FontWeight.Bold,
         fontSize = 10.sp,
         letterSpacing = 0.6.sp,
@@ -1541,7 +1675,7 @@ private fun LabeledInput(
             textStyle = TextStyle(
                 color = palette.textMain,
                 fontSize = 16.sp,
-                fontFamily = if (numeric) FontFamily.Monospace else FontFamily.SansSerif
+                fontFamily = if (numeric) monoFont() else bodyFont()
             ),
             cursorBrush = SolidColor(palette.textMain),
             modifier = Modifier.fillMaxWidth()
@@ -1582,7 +1716,7 @@ private fun TimeField(
             )
             Text(
                 text = value.ifBlank { "--:--" },
-                fontFamily = FontFamily.Monospace,
+                fontFamily = monoFont(),
                 fontSize = 16.sp,
                 color = if (value.isBlank()) palette.textMuted else palette.textMain
             )
@@ -1629,7 +1763,7 @@ private fun SegmentedRow(
             ) {
                 Text(
                     text = label,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = monoFont(),
                     fontWeight = FontWeight.Bold,
                     fontSize = 11.sp,
                     color = if (selected) palette.segActiveText else palette.textMuted
@@ -1661,7 +1795,7 @@ private fun PassengerSubCard(
             ) {
                 Text(
                     text = "PASSENGER",
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = monoFont(),
                     fontWeight = FontWeight.Bold,
                     fontSize = 10.sp,
                     color = palette.textMuted
@@ -1685,7 +1819,7 @@ private fun PassengerSubCard(
                         )
                         Text(
                             text = "REMOVE",
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = monoFont(),
                             fontWeight = FontWeight.Bold,
                             fontSize = 10.sp,
                             color = palette.danger
@@ -1729,7 +1863,7 @@ private fun AccordionCard(
             ) {
                 Text(
                     text = title,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = monoFont(),
                     fontWeight = FontWeight.Bold,
                     fontSize = 11.5.sp,
                     color = palette.textMain
@@ -1775,7 +1909,7 @@ private fun PrimaryButton(
         }
         Text(
             text = text,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = monoFont(),
             fontWeight = FontWeight.ExtraBold,
             fontSize = 12.sp,
             letterSpacing = 0.8.sp
@@ -1814,7 +1948,7 @@ private fun SecondaryButton(
             }
             Text(
                 text = text,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = monoFont(),
                 fontWeight = FontWeight.Bold,
                 fontSize = 11.sp,
                 color = palette.textMain
@@ -1840,7 +1974,7 @@ private fun DangerButton(text: String, onClick: () -> Unit) {
         Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = text,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = monoFont(),
             fontWeight = FontWeight.ExtraBold,
             fontSize = 12.sp
         )
@@ -1919,7 +2053,7 @@ private fun BottomDock(
                         )
                         Text(
                             text = tab.label,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = monoFont(),
                             fontWeight = FontWeight.Bold,
                             fontSize = 10.sp,
                             color = if (selected) palette.segActiveText else palette.textMuted
@@ -1936,7 +2070,7 @@ private fun BottomDock(
                         ) {
                             Text(
                                 text = if (badge > 99) "99+" else badge.toString(),
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = monoFont(),
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 9.sp,
                                 color = Color(0xFF041007)
@@ -2000,7 +2134,7 @@ private fun BottomSheetDialog(
 private fun SheetHeader(palette: GlassPalette, title: String, subtitle: String) {
     Text(
         text = title,
-        fontFamily = FontFamily.Monospace,
+        fontFamily = monoFont(),
         fontWeight = FontWeight.ExtraBold,
         fontSize = 14.sp,
         color = palette.textMain,
