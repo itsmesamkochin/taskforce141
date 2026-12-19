@@ -1098,7 +1098,7 @@ private fun NewEntryScreen(
                         Icon(
                             imageVector = Icons.Filled.CameraAlt,
                             contentDescription = "Scan Plate",
-                            tint = palette.textMain,
+                            tint = palette.success,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -2062,7 +2062,7 @@ private fun SecondaryButton(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = palette.textMain,
+                    tint = palette.success,
                     modifier = Modifier.size(15.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
