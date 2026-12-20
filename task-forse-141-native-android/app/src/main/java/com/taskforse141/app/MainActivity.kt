@@ -1,6 +1,9 @@
 package com.taskforse141.app
 
+import android.Manifest
 import android.app.TimePickerDialog
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import android.content.Context
 import android.graphics.Typeface
 import android.os.Bundle
@@ -244,6 +247,26 @@ fun TaskForse141App(storage: StorageManager) {
         }
     }
 
+    // Camera Runtime Permission Launcher
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        if (isGranted) {
+            try {
+                val uri = storage.createTempOcrUri(context)
+                if (uri != null) {
+                    ocrLauncher.launch(uri)
+                } else {
+                    showToast("Failed to initialize camera", isError = true)
+                }
+            } catch (e: Exception) {
+                showToast("Camera error: ${e.message}", isError = true)
+            }
+        } else {
+            showToast("Camera permission required for OCR", isError = true)
+        }
+    }
+
     // ML Kit OCR Camera Launcher
     val ocrLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
@@ -472,11 +495,23 @@ fun TaskForse141App(storage: StorageManager) {
                                     },
                                     onScanOcr = {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        val uri = storage.createTempOcrUri(context)
-                                        if (uri != null) {
-                                            ocrLauncher.launch(uri)
+                                        val hasPerm = ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.CAMERA
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (hasPerm) {
+                                            try {
+                                                val uri = storage.createTempOcrUri(context)
+                                                if (uri != null) {
+                                                    ocrLauncher.launch(uri)
+                                                } else {
+                                                    showToast("Failed to initialize camera", isError = true)
+                                                }
+                                            } catch (e: Exception) {
+                                                showToast("Camera error: ${e.message}", isError = true)
+                                            }
                                         } else {
-                                            showToast("Failed to initialize camera", isError = true)
+                                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                                         }
                                     },
                                     driverName = driverName,
