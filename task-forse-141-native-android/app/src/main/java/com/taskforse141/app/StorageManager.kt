@@ -96,7 +96,9 @@ class StorageManager(private val context: Context) {
             }
             root.put(dateKey, recObj)
         }
-        attendanceFile.writeText(root.toString(2), Charsets.UTF_8)
+        val tmp = File(context.filesDir, "attendance_records.json.tmp")
+        tmp.writeText(root.toString(2), Charsets.UTF_8)
+        if (!tmp.renameTo(attendanceFile)) { tmp.copyTo(attendanceFile, overwrite = true); tmp.delete() }
     }
 
     // ---------------- TRIP LOGS ----------------
@@ -114,7 +116,9 @@ class StorageManager(private val context: Context) {
     fun saveLogs(logs: List<TripLog>) {
         val sorted = logs.sortedByDescending { it.timestamp }
         val json = serializeLogsArray(sorted).toString()
-        logsFile.writeText(json, Charsets.UTF_8)
+        val tmp = File(context.filesDir, "trip_logs.json.tmp")
+        tmp.writeText(json, Charsets.UTF_8)
+        if (!tmp.renameTo(logsFile)) { tmp.copyTo(logsFile, overwrite = true); tmp.delete() }
     }
 
     // ---------------- PROFILE & PREFERENCES ----------------
@@ -282,4 +286,53 @@ class StorageManager(private val context: Context) {
         }
         return result.sortedByDescending { it.timestamp }
     }
+
+    // ---------------- CRASH-PROOF AUTO DRAFT ----------------
+
+    fun saveDraft(
+        primaryName: String,
+        primaryDir: String,
+        primaryId: String,
+        primaryDest: String,
+        vehNum: String,
+        driverName: String,
+        timeOut: String,
+        timeIn: String
+    ) {
+        prefs.edit()
+            .putString("draft_p_name", primaryName)
+            .putString("draft_p_dir", primaryDir)
+            .putString("draft_p_id", primaryId)
+            .putString("draft_p_dest", primaryDest)
+            .putString("draft_veh", vehNum)
+            .putString("draft_driver", driverName)
+            .putString("draft_tout", timeOut)
+            .putString("draft_tin", timeIn)
+            .apply()
+    }
+
+    fun loadDraft(): Map<String, String> = mapOf(
+        "p_name" to prefs.getString("draft_p_name", "").orEmpty(),
+        "p_dir" to prefs.getString("draft_p_dir", "Pick").orEmpty().ifBlank { "Pick" },
+        "p_id" to prefs.getString("draft_p_id", "").orEmpty(),
+        "p_dest" to prefs.getString("draft_p_dest", "").orEmpty(),
+        "veh" to prefs.getString("draft_veh", "").orEmpty(),
+        "driver" to prefs.getString("draft_driver", "").orEmpty(),
+        "tout" to prefs.getString("draft_tout", "").orEmpty(),
+        "tin" to prefs.getString("draft_tin", "").orEmpty()
+    )
+
+    fun clearDraft() {
+        prefs.edit()
+            .remove("draft_p_name")
+            .remove("draft_p_dir")
+            .remove("draft_p_id")
+            .remove("draft_p_dest")
+            .remove("draft_veh")
+            .remove("draft_driver")
+            .remove("draft_tout")
+            .remove("draft_tin")
+            .apply()
+    }
+
 }

@@ -193,16 +193,21 @@ fun TaskForse141App(storage: StorageManager) {
         }
     }
 
-    // New Entry Form State
-    var primaryName by remember { mutableStateOf("") }
-    var primaryDir by remember { mutableStateOf("Pick") }
-    var primaryId by remember { mutableStateOf("") }
-    var primaryDest by remember { mutableStateOf("") }
+    // New Entry Form State (Crash-proof Auto Draft)
+    val initialDraft = remember { storage.loadDraft() }
+    var primaryName by remember { mutableStateOf(initialDraft["p_name"].orEmpty()) }
+    var primaryDir by remember { mutableStateOf(initialDraft["p_dir"].orEmpty().ifBlank { "Pick" }) }
+    var primaryId by remember { mutableStateOf(initialDraft["p_id"].orEmpty()) }
+    var primaryDest by remember { mutableStateOf(initialDraft["p_dest"].orEmpty()) }
     val extraPassengers = remember { mutableStateListOf<Passenger>() }
-    var vehNum by remember { mutableStateOf("") }
-    var driverName by remember { mutableStateOf("") }
-    var timeOut by remember { mutableStateOf("") }
-    var timeIn by remember { mutableStateOf("") }
+    var vehNum by remember { mutableStateOf(initialDraft["veh"].orEmpty()) }
+    var driverName by remember { mutableStateOf(initialDraft["driver"].orEmpty()) }
+    var timeOut by remember { mutableStateOf(initialDraft["tout"].orEmpty()) }
+    var timeIn by remember { mutableStateOf(initialDraft["tin"].orEmpty()) }
+
+    LaunchedEffect(primaryName, primaryDir, primaryId, primaryDest, vehNum, driverName, timeOut, timeIn) {
+        storage.saveDraft(primaryName, primaryDir, primaryId, primaryDest, vehNum, driverName, timeOut, timeIn)
+    }
 
     // Logs Search & Modals State
     var searchQuery by remember { mutableStateOf("") }
@@ -533,6 +538,7 @@ fun TaskForse141App(storage: StorageManager) {
                                         driverName = ""
                                         timeOut = ""
                                         timeIn = ""
+                                        storage.clearDraft()
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         activeTab = NavTab.LOGS
                                         showToast("Trip saved & attendance marked")
