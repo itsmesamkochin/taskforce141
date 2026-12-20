@@ -247,26 +247,6 @@ fun TaskForse141App(storage: StorageManager) {
         }
     }
 
-    // Camera Runtime Permission Launcher
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        if (isGranted) {
-            try {
-                val uri = storage.createTempOcrUri(context)
-                if (uri != null) {
-                    ocrLauncher.launch(uri)
-                } else {
-                    showToast("Failed to initialize camera", isError = true)
-                }
-            } catch (e: Exception) {
-                showToast("Camera error: ${e.message}", isError = true)
-            }
-        } else {
-            showToast("Camera permission required for OCR", isError = true)
-        }
-    }
-
     // ML Kit OCR Camera Launcher
     val ocrLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
@@ -292,6 +272,27 @@ fun TaskForse141App(storage: StorageManager) {
                     showToast("OCR scan failed", isError = true)
                 }
             )
+        }
+    }
+
+
+// Camera Runtime Permission Launcher
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        if (isGranted) {
+            try {
+                val uri = storage.createTempOcrUri(context)
+                if (uri != null) {
+                    ocrLauncher.launch(uri)
+                } else {
+                    showToast("Failed to initialize camera", isError = true)
+                }
+            } catch (e: Exception) {
+                showToast("Camera error: ${e.message}", isError = true)
+            }
+        } else {
+            showToast("Camera permission required for OCR", isError = true)
         }
     }
 
